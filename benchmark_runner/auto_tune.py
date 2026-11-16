@@ -640,6 +640,11 @@ async def run_ramp(  # noqa: C901
         writes ``{output_base}__p{index}.dual_json`` -> ``__p{index}.json`` + full.
     """
     start = time.monotonic()
+    # Integer bounds select whole-load targets. Fractional rate ranges remain
+    # available when explicitly requested by a fractional boundary.
+    integer_grid = cfg.axis == "concurrency" or all(
+        float(bound).is_integer() for bound in (cfg.lower_bound, cfg.upper_bound)
+    )
 
     def _elapsed() -> float:
         return time.monotonic() - start
@@ -725,15 +730,15 @@ async def run_ramp(  # noqa: C901
         return max(1, math.ceil(math.log2(max(2.0, intervals))))
 
     def _search_precision(lo: float) -> float:
-        # Concurrency is discrete. Rate intervals close within 1% of their lower
-        # endpoint, bounded by 1e-6 and 1 req/s to limit both tiny and large sweeps.
-        if cfg.axis == "concurrency":
+        # Discrete loads finish once adjacent integers have been measured.
+        # Explicit fractional ranges retain their relative rate precision.
+        if integer_grid:
             return 1.0
         return max(1e-6, min(1.0, lo * 0.01))
 
     def _midpoint(lo: float, hi: float, *, round_up: bool = False) -> float:
         mid = lo + (hi - lo) / 2
-        if cfg.axis == "concurrency":
+        if integer_grid:
             return float(math.ceil(mid) if round_up else math.floor(mid))
         return mid
 

@@ -85,11 +85,15 @@ throughput".
 | `rate` (default) | `constant` | requests/second offered | open |
 | `concurrency` | `concurrent` | in-flight streams | closed |
 
-Request-rate bounds and measured points support positive fractions, such as
-`--lower-bound 0.1 --upper-bound 0.8`. Phase 2 uses a request-rate interval
-tolerance of 1% of its lower endpoint, clamped between 0.000001 and 1
-request/second. Concurrency uses whole streams and exhausts its search grid when
-no interior integer remains. Throughput-gain convergence and point/time budgets
+Whole-number request-rate bounds select whole-number targets throughout the
+automatic search, including refinement. The integer search grid is exhausted
+when no unmeasured interior integer remains. Concurrency also uses whole streams.
+Actual achieved request rates remain measured values and may be fractional.
+
+Explicit fractional request-rate bounds, such as
+`--lower-bound 0.1 --upper-bound 0.8`, retain fractional targets. These ranges use
+a Phase 2 interval tolerance of 1% of its lower endpoint, clamped between 0.000001
+and 1 request/second. Throughput-gain convergence and point/time budgets
 can end refinement before it reaches the interval tolerance; no measurement
 accuracy is implied by the interval width.
 

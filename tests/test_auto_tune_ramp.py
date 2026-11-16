@@ -817,8 +817,9 @@ def test_rate_interval_below_absolute_precision_converges_without_duplicates(tar
 @pytest.mark.parametrize(
     "target,expected", [("slo", [1, 2, 4, 8, 6, 5]), ("saturation", [1, 2, 4, 3])]
 )
-def test_concurrency_refinement_keeps_integer_grid(target, expected):
-    cfg = dict(axis="concurrency", lower_bound=1, upper_bound=8, max_points=30)
+@pytest.mark.parametrize("axis", ["rate", "concurrency"])
+def test_integer_bounds_refinement_keeps_integer_grid(axis, target, expected):
+    cfg = dict(axis=axis, lower_bound=1, upper_bound=8, max_points=30)
     if target == "slo":
         cfg["slo_avg_latency_ms"] = 100.0
     outcome = run_outcome(
@@ -830,6 +831,32 @@ def test_concurrency_refinement_keeps_integer_grid(target, expected):
     )
     assert knobs(outcome.points) == expected
     assert outcome.stop_reason == STOP_CONVERGED
+
+
+def test_integer_request_rate_peak_stops_before_fractional_refinement():
+    outcome = run_outcome(
+        sat_cfg(axis="rate", lower_bound=4, upper_bound=8192, max_points=15),
+        make_run_point(
+            piecewise(
+                {
+                    4: 4601,
+                    8: 6748,
+                    10: 6755,
+                    11: 6647,
+                    12: 6794,
+                    13: 6775,
+                    14: 6699,
+                    16: 6850,
+                }
+            ),
+            achieved_fn=lambda k: min(k, 5.7),
+        ),
+    )
+    assert knobs(outcome.points) == [4, 8, 16, 12, 10, 14, 11, 13]
+    assert peak_knob(outcome.points) == 16
+    assert outcome.stop_reason == STOP_CONVERGED
+    assert all(float(point.knob).is_integer() for point in outcome.points)
+    assert outcome.points[-1].achieved_rate == 5.7
 
 
 def test_slo_all_pass_to_upper_bound():
@@ -858,13 +885,13 @@ def test_slo_pass_then_fail_creates_bracket():
 
 def test_slo_success_floor_fails_point():
     # Latency always passes, but success drops below the floor at knob >= 8, so
-    # the passing boundary must approach 8 from below, within rate precision.
+    # the highest passing integer target is 7.
     def success_fn(k):
         return 0.5 if k >= 8 else 1.0
 
     rp = make_run_point(climbing, latency_fn=lambda k: 1.0, success_fn=success_fn)
     pts = run(slo_cfg(slo_avg_latency_ms=100000.0), rp)
-    assert 7.92 <= _max_passing_knob(pts, 100000.0) < 8.0
+    assert _max_passing_knob(pts, 100000.0) == 7.0
     # The failing point (8) must have been sampled to close the bracket.
     assert 8.0 in knobs(pts)
 
@@ -969,7 +996,7 @@ class TestSloContinuesPastThroughputPlateaus:
         assert outcome.stop_reason == STOP_CONVERGED
         lower, upper = outcome.slo_bracket
         assert lower == 70.0
-        assert 70.0 < upper <= 70.7
+        assert upper == 71.0
         assert 64.0 in knobs(outcome.points)
 
     def test_flat_throughput_still_respects_the_point_budget(self):
@@ -1318,6 +1345,43 @@ def test_probe_relaxes_its_cap_when_the_ceiling_was_underestimated():
     )
     assert max(knobs(pts)) > 24.0, f"cap should have relaxed past 24: {knobs(pts)}"
     assert peak_tps(pts) >= 199_000, f"must still find the ~200 peak: {knobs(pts)}"
+
+
+def test_integer_rate_refinement_after_probe_cap_relaxation():
+    """Odd-width, probe-derived brackets keep whole request-rate targets."""
+    outcome = run_outcome(
+        sat_cfg(
+            axis="rate",
+            lower_bound=1,
+            upper_bound=8192,
+            max_points=25,
+            probe_saturation=True,
+        ),
+        make_run_point(
+            piecewise(
+                {
+                    1: 4256.24,
+                    2: 8472.98,
+                    4: 16742.72,
+                    5: 17709.02,
+                    6: 17744.75,
+                    7: 17754.69,
+                    8: 17795.12,
+                    9: 17782.97,
+                    10: 17819.85,
+                }
+            ),
+            achieved_fn=lambda k: min(k, 4.2),
+        ),
+        probe=make_probe(4.0),
+    )
+    assert outcome.probe_relaxed == 1
+    assert outcome.probe_bound == 10
+    assert knobs(outcome.points) == [1, 2, 4, 5, 10, 8, 6, 7, 9]
+    assert peak_knob(outcome.points) == 10
+    assert outcome.stop_reason == STOP_CONVERGED
+    assert all(float(point.knob).is_integer() for point in outcome.points)
+    assert outcome.points[-1].achieved_rate == 4.2
 
 
 @pytest.mark.parametrize("lower", [2, 4, 64, 1024])
