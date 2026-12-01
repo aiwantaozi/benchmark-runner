@@ -60,6 +60,32 @@ def test_image_config_rejects_unsupported_request_shape(updates):
         ImageTextDataArgs.model_validate({**_data("PNG"), **updates})
 
 
+def test_encoded_image_limit_preserves_the_request_shape(monkeypatch):
+    from guidellm.schemas import GenerationRequest
+
+    from benchmark_runner import image_workload
+
+    budget = 128 * 1024
+    monkeypatch.setattr(image_workload, "MAX_REQUEST_IMAGE_BYTES", budget)
+    args = ImageTextDataArgs.model_validate(
+        {**_data("PNG", 100), "width": 512, "height": 512}
+    )
+
+    request = GenerationRequest()
+    image_workload._add_images(request, args, 37, 3, "measured")
+
+    images = request.columns["image_column"]
+    assert len(images) == 2
+    for item in images:
+        url = item["image"]
+        assert url.startswith("data:image/png;base64,")
+        with Image.open(BytesIO(base64.b64decode(url.split(",", 1)[1]))) as image:
+            assert image.size == (512, 512)
+            assert image.format == "PNG"
+
+    assert 0 < request.input_metrics.image_bytes <= budget
+
+
 @pytest.mark.parametrize(
     "fmt,stream,percent", [("PNG", True, 50), ("JPEG", False, 100)]
 )

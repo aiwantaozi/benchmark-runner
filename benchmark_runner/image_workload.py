@@ -75,17 +75,31 @@ def _digest(seed: int, stream: str, index: int, image: int = 0) -> int:
     return int.from_bytes(hashlib.blake2b(key, digest_size=16).digest(), "big")
 
 
-def _image(args: ImageTextDataArgs, seed: int) -> bytes:
+def _encode_image(image: Image.Image, image_format: str) -> bytes:
+    with BytesIO() as buffer:
+        image.save(buffer, format=image_format.upper())
+        return buffer.getvalue()
+
+
+def _image(args: ImageTextDataArgs, seed: int, byte_budget: int) -> bytes:
     # Tiled RGB gives the model genuine pixels, without creating an arbitrarily
     # large PNG or making random-pixel generation client-side bound.
     pixels = Random(seed).randbytes(32 * 32 * 3)
+    size = (args.width, args.height)
     with Image.frombytes("RGB", (32, 32), pixels) as tiles:
-        with tiles.resize(
-            (args.width, args.height), Image.Resampling.BILINEAR
-        ) as image:
-            with BytesIO() as buffer:
-                image.save(buffer, format=args.format.upper())
-                return buffer.getvalue()
+        with tiles.resize(size, Image.Resampling.BILINEAR) as image:
+            data = _encode_image(image, args.format)
+        if len(data) <= byte_budget:
+            return data
+
+        # Keep the image geometry and format. A flat field with one small
+        # seeded tile compresses even at the maximum allowed dimensions.
+        with Image.new("RGB", size, (pixels[0], pixels[1], pixels[2])) as image:
+            image.paste(tiles, (0, 0))
+            data = _encode_image(image, args.format)
+        if len(data) > byte_budget:
+            raise ValueError("Encoded images exceed 24 MiB per request")
+        return data
 
 
 def _add_images(
@@ -97,11 +111,10 @@ def _add_images(
 ) -> None:
     encoded = []
     size = 0
+    byte_budget = MAX_REQUEST_IMAGE_BYTES // args.images_per_request
     for image_index in range(args.images_per_request):
-        image = _image(args, _digest(seed, stream, index, image_index))
+        image = _image(args, _digest(seed, stream, index, image_index), byte_budget)
         size += len(image)
-        if size > MAX_REQUEST_IMAGE_BYTES:
-            raise ValueError("Encoded images exceed 24 MiB per request")
         data = base64.b64encode(image).decode("ascii")
         encoded.append({"image": f"data:image/{args.format};base64,{data}"})
 
@@ -168,7 +181,6 @@ async def preflight_images(backend, args: ImageTextDataArgs, seed: int) -> None:
         columns={"text_column": ["Describe the image."]},
         output_metrics=UsageMetrics(text_tokens=1),
     )
-    _add_images(request, args, seed, 0, "preflight")
     info = RequestInfo(request_id=request.request_id)
 
     async def resolve() -> None:
@@ -182,6 +194,7 @@ async def preflight_images(backend, args: ImageTextDataArgs, seed: int) -> None:
             await backend.process_shutdown()
 
     try:
+        _add_images(request, args, seed, 0, "preflight")
         await asyncio.wait_for(resolve(), timeout=PREFLIGHT_TIMEOUT_SECONDS)
     except Exception as exc:
         detail = redact_image_urls(str(exc)) or type(exc).__name__

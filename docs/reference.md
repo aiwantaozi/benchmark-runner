@@ -21,6 +21,8 @@ Set the image percentage to an integer from 1 to 100. A request may include
 up to eight images. Each dimension is limited to 4096 pixels, with a total
 budget of 16,777,216 pixels and 24 MiB of compressed image data per request.
 The supported formats are JPEG and PNG. Payloads are generated in memory.
+If an image exceeds its share of the byte budget, the runner uses a simpler
+seeded pattern at the same dimensions and in the same format.
 
 The runner sends one short image request before measuring, with an independent
 image sequence. It reports a target rejection through the progress endpoint
