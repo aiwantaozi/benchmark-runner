@@ -5,6 +5,7 @@ import base64
 import hashlib
 import json
 import threading
+import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 
@@ -82,8 +83,29 @@ def test_encoded_image_limit_preserves_the_request_shape(monkeypatch):
         with Image.open(BytesIO(base64.b64decode(url.split(",", 1)[1]))) as image:
             assert image.size == (512, 512)
             assert image.format == "PNG"
+            with image.crop((32, 0, 512, 512)) as background:
+                assert background.getcolors(maxcolors=1) is not None
+            with image.crop((0, 0, 32, 32)) as tile:
+                assert tile.getcolors(maxcolors=1) is None
 
     assert 0 < request.input_metrics.image_bytes <= budget
+
+
+def test_local_image_generation_failure_precedes_backend_preflight(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from benchmark_runner import image_workload
+
+    monkeypatch.setattr(image_workload, "MAX_REQUEST_IMAGE_BYTES", 2)
+    args = ImageTextDataArgs.model_validate(_data("PNG", 100))
+    backend = SimpleNamespace(process_startup=AsyncMock())
+
+    with pytest.raises(ValueError, match="Encoded images exceed") as error:
+        asyncio.run(image_workload.preflight_images(backend, args, 37))
+
+    assert traceback.extract_tb(error.value.__traceback__)[-1].name == "_image"
+    backend.process_startup.assert_not_awaited()
 
 
 @pytest.mark.parametrize(

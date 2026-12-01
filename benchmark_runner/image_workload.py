@@ -181,6 +181,7 @@ async def preflight_images(backend, args: ImageTextDataArgs, seed: int) -> None:
         columns={"text_column": ["Describe the image."]},
         output_metrics=UsageMetrics(text_tokens=1),
     )
+    _add_images(request, args, seed, 0, "preflight")
     info = RequestInfo(request_id=request.request_id)
 
     async def resolve() -> None:
@@ -194,7 +195,6 @@ async def preflight_images(backend, args: ImageTextDataArgs, seed: int) -> None:
             await backend.process_shutdown()
 
     try:
-        _add_images(request, args, seed, 0, "preflight")
         await asyncio.wait_for(resolve(), timeout=PREFLIGHT_TIMEOUT_SECONDS)
     except Exception as exc:
         detail = redact_image_urls(str(exc)) or type(exc).__name__
