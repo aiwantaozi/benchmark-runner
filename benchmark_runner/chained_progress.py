@@ -36,5 +36,11 @@ class ChainedBenchmarkerProgress(
     async def on_finalize(self):
         await self._gather("on_finalize")
 
+    async def on_image_preflight_error(self, message: str):
+        for progress in self.progresses:
+            callback = getattr(progress, "on_image_preflight_error", None)
+            if callback:
+                await callback(message)
+
     async def _gather(self, method, *args):
         await asyncio.gather(*(getattr(p, method)(*args) for p in self.progresses))

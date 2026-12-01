@@ -43,6 +43,7 @@ from typing import Any, Awaitable, Callable, Optional
 from guidellm.benchmark import BenchmarkScenario
 from benchmark_runner.constants import SUCCESS_FLOOR
 from benchmark_runner.execution import benchmark_generative_text
+from benchmark_runner.image_workload import ImageRun
 from benchmark_runner.sampling import sampling_boundary
 from benchmark_runner.curve_analysis import analyze_curve, goodput_fields, passes_slo
 
@@ -757,6 +758,8 @@ async def run_ramp(  # noqa: C901
             return float(math.ceil(mid) if round_up else math.floor(mid))
         return mid
 
+    image_run = ImageRun()
+
     async def _default_run_point(knob: float, index: int) -> Optional[PointMetrics]:
         # number = max(min_requests, round(knob * multiplier)) -> max_requests
         number = max(cfg.min_requests, round(knob * cfg.resolved_multiplier))
@@ -788,7 +791,7 @@ async def run_ramp(  # noqa: C901
         # Completed-request counting keeps the pipeline full through the sample
         # target. The remaining-time constraint still bounds stalled points.
         report, _ = await benchmark_generative_text(
-            args=args, progress=progress, console=console
+            args=args, progress=progress, console=console, **image_run.options(args)
         )
         if not report.benchmarks:
             return None
@@ -885,8 +888,12 @@ async def run_ramp(  # noqa: C901
         # merely advisory — see the scenario builder.
         local["profile"] = "throughput"
         local["max_concurrency"] = PROBE_MAX_CONCURRENCY
+        args = _build_args(local)
         report, _ = await benchmark_generative_text(
-            args=_build_args(local), progress=progress, console=console
+            args=args,
+            progress=progress,
+            console=console,
+            **image_run.options(args, stream="saturation_probe"),
         )
         if not report.benchmarks:
             return 0.0

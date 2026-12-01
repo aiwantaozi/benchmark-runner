@@ -132,6 +132,21 @@ class ServerBenchmarkerProgress(
         if self.session is not None and not self.session.closed:
             await self.session.close()
 
+    async def on_image_preflight_error(self, message: str):
+        """Save actionable target validation failure before the job exits."""
+        try:
+            self._ensure_session()
+            async with self.session.patch(
+                self.progress_url,
+                json={"state": "error", "state_message": message[:2048]},
+                timeout=aiohttp.ClientTimeout(total=5),
+            ) as response:
+                response.raise_for_status()
+        except Exception:
+            print("[WARN] Failed to report image workload preflight failure")
+        finally:
+            await self.on_finalize()
+
     async def _update_progress(self, progress: float):
         now = time.time()
         should_update = (

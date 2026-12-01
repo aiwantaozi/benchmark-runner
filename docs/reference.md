@@ -2,6 +2,41 @@
 
 Search behavior, report formats and advanced configuration. [Quick start](../README.md).
 
+Synthetic image and text
+------------------------
+
+Use a single `synthetic_image_text` dataset with a model that accepts image
+parts at `/v1/chat/completions`. Text lengths and shared prefix settings use the
+same fields as `synthetic_text`. Images go in one user message with its text.
+
+```bash
+benchmark-runner benchmark run \
+  --target http://localhost:8000 --model Qwen-VL --processor PROCESSOR_PATH \
+  --profile concurrent --rate 4 --max-requests 80 \
+  --random-seed 42 \
+  --data '{"kind":"synthetic_image_text","prompt_tokens":128,"output_tokens":32,"image_request_percent":35,"images_per_request":2,"width":640,"height":480,"format":"jpeg"}'
+```
+
+Set the image percentage to an integer from 1 to 100. A request may include
+up to eight images. Each dimension is limited to 4096 pixels, with a total
+budget of 16,777,216 pixels and 24 MiB of compressed image data per request.
+The supported formats are JPEG and PNG. Payloads are generated in memory.
+
+The runner sends one short image request before measuring, with an independent
+image sequence. It reports a target rejection through the progress endpoint
+when configured. Measured points use their actual seeds, and the adaptive
+saturation probe draws from a separate sequence. Use a fixed seed for
+repeatable inputs and the existing stage seed policy to control reuse between
+points.
+
+Each measured benchmark includes `request_modalities.text` and
+`request_modalities.image`. They include actual dispatched counts, outcome
+counts, throughput, TTFT in milliseconds and request latency in seconds.
+Image totals count images, pixels and compressed bytes across dispatched
+image requests. Statistics cover the measurement window before any report
+sampling. The report records the image generator version and seed and keeps
+the encoded images out of the saved JSON.
+
 Auto-tune (adaptive ramp)
 -------------------------
 `--auto-tune` replaces "guess a load value and read a curve" with probing a single
