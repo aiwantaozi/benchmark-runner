@@ -25,9 +25,36 @@ from guidellm.schemas import GenerationRequest, RequestInfo
 from guidellm.settings import settings
 
 
-@pytest.mark.parametrize("with_errors,concurrency", [(True, 1), (False, 16)])
+def _workload(tmp_path, with_images):
+    if with_images:
+        return [
+            {
+                "kind": "synthetic_image_text",
+                "image_request_percent": 100,
+                "images_per_request": 1,
+                "width": 64,
+                "height": 48,
+                "format": "png",
+                "prompt_tokens": 8,
+                "output_tokens": 3,
+            }
+        ]
+    dataset = tmp_path / "data.jsonl"
+    dataset.write_text(
+        "\n".join(
+            json.dumps({"prompt": "hello world", "output_tokens": 3})
+            for _ in range(100)
+        )
+    )
+    return [str(dataset)]
+
+
+@pytest.mark.parametrize(
+    "with_errors,concurrency,with_images",
+    [(True, 1, False), (False, 16, False), (False, 16, True)],
+)
 def test_real_http_streaming_goodput_errors_and_progress(
-    tmp_path, monkeypatch, with_errors, concurrency
+    tmp_path, monkeypatch, with_errors, concurrency, with_images
 ):
     monkeypatch.setattr(settings, "max_worker_processes", 1)
     updates = []
@@ -102,13 +129,6 @@ def test_real_http_streaming_goodput_errors_and_progress(
     PreTrainedTokenizerFast(
         tokenizer_object=tokenizer, unk_token="[UNK]"
     ).save_pretrained(tokenizer_path)
-    dataset = tmp_path / "data.jsonl"
-    dataset.write_text(
-        "\n".join(
-            json.dumps({"prompt": "hello world", "output_tokens": 3})
-            for _ in range(100)
-        )
-    )
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -118,7 +138,7 @@ def test_real_http_streaming_goodput_errors_and_progress(
             "backend": "openai_http_error_detail",
             "backend_kwargs": {"target": target, "model": "test-model"},
             "processor": str(tokenizer_path),
-            "data": [str(dataset)],
+            "data": _workload(tmp_path, with_images),
             "profile": "concurrent",
             "rate": [concurrency],
             "min_completed_requests": 50,
@@ -154,6 +174,8 @@ def test_real_http_streaming_goodput_errors_and_progress(
     point = summary["benchmarks"][0]
     termination = point["termination"]
     assert termination == full["benchmarks"][0]["termination"]
+    assert ("image_workload" in point) is with_images
+    assert full["benchmarks"][0].get("image_workload") == point.get("image_workload")
     restored = GenerativeBenchmarksReport.model_validate(full)
     assert restored.benchmarks[0].metrics.request_totals == metrics.request_totals
     assert termination["reason"] == "min_requests"

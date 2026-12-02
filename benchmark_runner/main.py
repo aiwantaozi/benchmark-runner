@@ -44,6 +44,7 @@ from benchmark_runner.openai_http_error_detail_backend import (
 from benchmark_runner.scenario_builder import build_scenario_args
 from benchmark_runner.sharegpt_adapter import prepare_datasets
 from benchmark_runner.execution import benchmark_generative_text
+from benchmark_runner.image_workload import ImageRun
 from benchmark_runner.progress import ServerBenchmarkerProgress
 from benchmark_runner.auto_tune import (
     RAMP_OUTCOME_POINTS_VERSION,
@@ -1234,6 +1235,8 @@ def run(**kwargs):  # noqa: C901
                 param_hint="--lower-bound",
             )
 
+    image_run = ImageRun()
+
     def _run_once(local_kwargs):
         try:
             args = build_scenario_args(local_kwargs)
@@ -1275,6 +1278,7 @@ def run(**kwargs):  # noqa: C901
                 args=args,
                 progress=progress,
                 console=console,
+                **image_run.options(args),
             )
         )
         return report
