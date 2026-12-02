@@ -3,23 +3,20 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import hashlib
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
-from io import BytesIO
 from itertools import count
-from random import Random
 from typing import Any, Literal
 
 from guidellm.schemas import GenerationRequest, RequestInfo, UsageMetrics
 from guidellm.schemas.data import DataArgs, SyntheticTextDataArgs
-from PIL import Image
+from guidellm.utils.vision import synthesize_image
 from pydantic import Field, field_validator, model_validator
 
 IMAGE_DATA_KIND = "synthetic_image_text"
-IMAGE_GENERATOR = "tiled_rgb_v1"
+IMAGE_GENERATOR = "guidellm_0.8.1_checkerboard_v1"
 MAX_IMAGE_COUNT = 8
 MAX_IMAGE_DIMENSION = 4096
 MAX_REQUEST_PIXELS = 4096 * 4096
@@ -70,36 +67,28 @@ class ImageTextDataArgs(SyntheticTextDataArgs):
         return SyntheticTextDataArgs.model_validate(self.model_dump(include=fields))
 
 
-def _digest(seed: int, stream: str, index: int, image: int = 0) -> int:
-    key = f"{IMAGE_GENERATOR}:{seed}:{stream}:{index}:{image}".encode()
+def _stream_seed(seed: int, stream: str) -> int:
+    # Preserve the original seed-to-phase mapping for image/text selection.
+    key = f"tiled_rgb_v1:{seed}:{stream}:0:0".encode()
     return int.from_bytes(hashlib.blake2b(key, digest_size=16).digest(), "big")
 
 
-def _encode_image(image: Image.Image, image_format: str) -> bytes:
-    with BytesIO() as buffer:
-        image.save(buffer, format=image_format.upper())
-        return buffer.getvalue()
-
-
-def _image(args: ImageTextDataArgs, seed: int, byte_budget: int) -> bytes:
-    # Tiled RGB gives the model genuine pixels, without creating an arbitrarily
-    # large PNG or making random-pixel generation client-side bound.
-    pixels = Random(seed).randbytes(32 * 32 * 3)
-    size = (args.width, args.height)
-    with Image.frombytes("RGB", (32, 32), pixels) as tiles:
-        with tiles.resize(size, Image.Resampling.BILINEAR) as image:
-            data = _encode_image(image, args.format)
-        if len(data) <= byte_budget:
-            return data
-
-        # Keep the image geometry and format. A flat field with one small
-        # seeded tile compresses even at the maximum allowed dimensions.
-        with Image.new("RGB", size, (pixels[0], pixels[1], pixels[2])) as image:
-            image.paste(tiles, (0, 0))
-            data = _encode_image(image, args.format)
-        if len(data) > byte_budget:
-            raise ValueError("Encoded images exceed 24 MiB per request")
-        return data
+def _image(
+    args: ImageTextDataArgs, seed: int, row_index: int, byte_budget: int
+) -> dict[str, Any]:
+    # Use a more compressible native pattern if needed, with the same image geometry.
+    for content in ("checkerboard", "solid"):
+        image = synthesize_image(
+            args.width,
+            args.height,
+            content=content,
+            image_format=args.format,
+            seed=seed,
+            row_index=row_index,
+        )
+        if image["image_bytes"] <= byte_budget:
+            return image
+    raise ValueError("Encoded images exceed 24 MiB per request")
 
 
 def _add_images(
@@ -109,21 +98,18 @@ def _add_images(
     index: int,
     stream: str,
 ) -> None:
-    encoded = []
-    size = 0
+    stream_seed = _stream_seed(seed, stream)
+    first_row = index * args.images_per_request
     byte_budget = MAX_REQUEST_IMAGE_BYTES // args.images_per_request
-    for image_index in range(args.images_per_request):
-        image = _image(args, _digest(seed, stream, index, image_index), byte_budget)
-        size += len(image)
-        data = base64.b64encode(image).decode("ascii")
-        encoded.append({"image": f"data:image/{args.format};base64,{data}"})
+    encoded = [
+        _image(args, stream_seed, first_row + offset, byte_budget)
+        for offset in range(args.images_per_request)
+    ]
 
     request.columns["image_column"] = encoded
-    request.input_metrics.image_count = args.images_per_request
-    request.input_metrics.image_pixels = (
-        args.width * args.height * args.images_per_request
-    )
-    request.input_metrics.image_bytes = size
+    request.input_metrics.image_count = len(encoded)
+    request.input_metrics.image_pixels = sum(image["image_pixels"] for image in encoded)
+    request.input_metrics.image_bytes = sum(image["image_bytes"] for image in encoded)
 
 
 class ImageWorkloadLoader:
@@ -135,7 +121,7 @@ class ImageWorkloadLoader:
         self.seed = seed
         self.stream = stream
         self._indices = count()
-        self._phase = _digest(seed, "ratio", 0) % 100
+        self._phase = _stream_seed(seed, "ratio") % 100
 
     @property
     def info(self) -> dict[str, Any]:

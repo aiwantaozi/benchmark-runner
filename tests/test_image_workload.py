@@ -66,10 +66,10 @@ def test_encoded_image_limit_preserves_the_request_shape(monkeypatch):
 
     from benchmark_runner import image_workload
 
-    budget = 128 * 1024
+    budget = 16 * 1024
     monkeypatch.setattr(image_workload, "MAX_REQUEST_IMAGE_BYTES", budget)
     args = ImageTextDataArgs.model_validate(
-        {**_data("PNG", 100), "width": 512, "height": 512}
+        {**_data("JPEG", 100), "width": 512, "height": 512}
     )
 
     request = GenerationRequest()
@@ -79,16 +79,40 @@ def test_encoded_image_limit_preserves_the_request_shape(monkeypatch):
     assert len(images) == 2
     for item in images:
         url = item["image"]
-        assert url.startswith("data:image/png;base64,")
+        assert url.startswith("data:image/jpeg;base64,")
         with Image.open(BytesIO(base64.b64decode(url.split(",", 1)[1]))) as image:
             assert image.size == (512, 512)
-            assert image.format == "PNG"
-            with image.crop((32, 0, 512, 512)) as background:
-                assert background.getcolors(maxcolors=1) is not None
-            with image.crop((0, 0, 32, 32)) as tile:
-                assert tile.getcolors(maxcolors=1) is None
+            assert image.format == "JPEG"
+            assert image.getcolors(maxcolors=1) is not None
 
     assert 0 < request.input_metrics.image_bytes <= budget
+
+
+@pytest.mark.parametrize("fmt", ["JPEG", "PNG"])
+def test_native_images_at_max_request_size(fmt):
+    from guidellm.schemas import GenerationRequest
+
+    from benchmark_runner import image_workload
+
+    args = ImageTextDataArgs.model_validate(
+        {
+            **_data(fmt, 100),
+            "images_per_request": 1,
+            "width": 4096,
+            "height": 4096,
+        }
+    )
+    request = GenerationRequest()
+    image_workload._add_images(request, args, 37, 3, "measured")
+
+    (item,) = request.columns["image_column"]
+    assert item["type"] == "image_base64"
+    assert item["image_pixels"] == request.input_metrics.image_pixels == 4096**2
+    assert 0 < item["image_bytes"] <= image_workload.MAX_REQUEST_IMAGE_BYTES
+    assert item["image_bytes"] == request.input_metrics.image_bytes
+    with Image.open(BytesIO(base64.b64decode(item["image"].split(",", 1)[1]))) as image:
+        assert image.size == (4096, 4096)
+        assert image.format == fmt
 
 
 def test_local_image_generation_failure_precedes_backend_preflight(monkeypatch):
