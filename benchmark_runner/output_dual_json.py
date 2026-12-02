@@ -35,6 +35,7 @@ from guidellm.benchmark.outputs.output import GenerativeBenchmarkerOutput
 from guidellm.benchmark.schemas import GenerativeBenchmarksReport
 from guidellm.schemas.benchmark import BenchmarkOutputArgs
 from guidellm.schemas import StatusDistributionSummary
+from benchmark_runner.sampling import sampling_boundary, within_window as _within_window
 
 from benchmark_runner.openai_http_error_detail_backend import (
     ITL_TIMINGS_FIELD,
@@ -86,29 +87,6 @@ def keep_per_request_itl() -> bool:
         "yes",
         "on",
     }
-
-
-def _within_window(stat: Any, start: float | None, end: float | None) -> bool:
-    """Whether a request counts toward the measurement window.
-
-    Mirrors guidellm's ``RequestsAccumulator.get_within_range``, which is what
-    every other metric is compiled from. Overlap, not containment: a request
-    that started inside the window still counts when it finishes after it.
-
-    Left unfiltered when the window is unavailable — dropping every sample
-    would be a worse failure than including a few extra.
-    """
-    if start is None or end is None:
-        return True
-
-    stat_end = getattr(stat, "request_end_time", None)
-    if stat_end is None or stat_end < start:
-        return False
-
-    stat_start = getattr(stat, "request_start_time", None)
-    if stat_start is not None:
-        return stat_start <= end
-    return stat_end <= end
 
 
 class AutoMarshalJSONEncoder(json.JSONEncoder):
@@ -286,6 +264,17 @@ class GenerativeBenchmarkerDualJson(GenerativeBenchmarkerOutput):
         # (with Path output targets) in report.config.
         full_dict = report.model_dump(mode="json")
         summary_dict = report.model_dump(mode="json", exclude=self.EXCLUDE_FIELDS)
+        for benchmark, summary, full in zip(
+            report.benchmarks,
+            summary_dict["benchmarks"],
+            full_dict["benchmarks"],
+            strict=True,
+        ):
+            if boundary := sampling_boundary(benchmark):
+                summary["termination"] = full["termination"] = boundary.termination()
+                for sample in (full.get("requests") or {}).get("incomplete") or []:
+                    if sample.get("request_id") in boundary.cancelled_ids:
+                        sample["sampling_boundary_cancelled"] = True
         self._attach_error_samples(summary_dict, full_dict)
         # Read off the report OBJECT, not the dicts: the summary excludes
         # ``requests`` entirely, so the samples are only reachable here.

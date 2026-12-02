@@ -118,6 +118,7 @@ def test_real_http_streaming_goodput_errors_and_progress(
             "rate": [concurrency],
             "min_completed_requests": 50,
             "max_seconds": 30,
+            "sample_requests": 1,
             "metrics": {"slo": {"ttft_ms": 10000, "tpot_ms": 10000}, "warnings": []},
             "outputs": [str(tmp_path / "result.dual_json")],
         }
@@ -145,6 +146,18 @@ def test_real_http_streaming_goodput_errors_and_progress(
     assert metrics.request_goodput.successful.mean > 0
     summary = json.loads((tmp_path / "result.json").read_text())
     full = json.loads((tmp_path / "result.full.json").read_text())
+    point = summary["benchmarks"][0]
+    termination = point["termination"]
+    assert termination == full["benchmarks"][0]["termination"]
+    assert termination["reason"] == "min_requests"
+    assert termination["requested"] == 50
+    assert termination["processed"] >= 50
+    assert _normalize(report.benchmarks[0], concurrency, 0).success == pytest.approx(
+        metrics.request_totals.successful
+        / (metrics.request_totals.total - termination["cancelled_at_boundary"])
+    )
+    if not with_errors:
+        assert termination["cancelled_at_boundary"] == metrics.request_totals.incomplete
     assert (
         summary["benchmarks"][0]["metrics"]["slo_attainment"] == metrics.slo_attainment
     )

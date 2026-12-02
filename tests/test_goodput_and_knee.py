@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from benchmark_runner.auto_tune import AutoTuneConfig, _normalize, _passes_slo, run_ramp
+from benchmark_runner.sampling import collect_sampling_boundary
 from guidellm.schemas.benchmark import GoodputSLO
 from tests.test_auto_tune_ramp import make_metrics, make_run_point, piecewise
 
@@ -77,25 +78,58 @@ def test_normalization_keeps_goodput_and_uncertainty():
     assert point.slo_attainment_confidence == 0.95
 
 
-def test_completed_sample_boundary_cancellations_are_not_server_errors():
+def test_only_verified_in_window_cancellations_are_excluded_from_search():
     benchmark = SimpleNamespace(
         metrics=SimpleNamespace(
             request_totals=SimpleNamespace(
-                total=120, successful=100, errored=0, incomplete=20
+                total=100, successful=90, errored=0, incomplete=10
             )
         ),
+        scheduler_metrics=SimpleNamespace(measure_start_time=1, measure_end_time=3),
         scheduler_state=SimpleNamespace(
+            end_processing_time=4,
             end_processing_constraints={
-                "min_requests": SimpleNamespace(metadata={"processed_exceeded": True})
-            }
+                "min_requests": SimpleNamespace(
+                    request_processing="stop_local",
+                    metadata={
+                        "min_requests": 96,
+                        "processed_requests": 96,
+                        "processed_exceeded": True,
+                    },
+                )
+            },
         ),
     )
-    assert _normalize(benchmark, 16, 0).success == 1.0
-    benchmark.metrics.request_totals.successful = 95
-    benchmark.metrics.request_totals.errored = 5
-    assert _normalize(benchmark, 16, 0).success == 0.95
-    benchmark.scheduler_state.end_processing_constraints = {}
-    assert _normalize(benchmark, 16, 0).success == pytest.approx(95 / 120)
+
+    def cancelled(request_id, start=2, end=5):
+        return SimpleNamespace(
+            request_id=request_id,
+            request_start_time=start,
+            request_end_time=end,
+            info=SimpleNamespace(
+                status="cancelled",
+                error="Request was cancelled",
+                traceback=None,
+                timings=SimpleNamespace(
+                    request_end=None, resolve_start=start, resolve_end=end
+                ),
+            ),
+        )
+
+    samples = [cancelled(str(i)) for i in range(4)] + [
+        cancelled("outside", start=3.5),
+        cancelled("earlier", end=2.5),
+    ]
+    benchmark._sampling_boundary = collect_sampling_boundary(benchmark, samples)
+    assert benchmark._sampling_boundary.measured_count == 4
+    assert "outside" in benchmark._sampling_boundary.cancelled_ids
+    assert "earlier" not in benchmark._sampling_boundary.cancelled_ids
+    assert _normalize(benchmark, 16, 0).success == pytest.approx(90 / 96)
+
+    benchmark.scheduler_state.end_processing_constraints["max_errors"] = object()
+    benchmark._sampling_boundary = collect_sampling_boundary(benchmark, samples)
+    assert benchmark._sampling_boundary is None
+    assert _normalize(benchmark, 16, 0).success == 0.9
 
 
 def test_one_local_plateau_does_not_hide_later_growth():
