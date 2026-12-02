@@ -132,6 +132,48 @@ def test_local_image_generation_failure_precedes_backend_preflight(monkeypatch):
     backend.process_startup.assert_not_awaited()
 
 
+def test_stalled_streaming_preflight_rejects_partial_response(monkeypatch):
+    import httpx
+
+    from benchmark_runner import image_workload
+    from benchmark_runner.openai_http_error_detail_backend import (
+        OpenAIHTTPErrorDetailBackend,
+        OpenAIHTTPErrorDetailBackendArgs,
+    )
+
+    class StalledStream(httpx.AsyncByteStream):
+        stalled = False
+
+        async def __aiter__(self):
+            yield b'data: {"choices":[{"index":0,"delta":{"content":"partial"}}]}\n\n'
+            self.stalled = True
+            await asyncio.Event().wait()
+
+    stream = StalledStream()
+    transport = httpx.MockTransport(
+        lambda _: httpx.Response(
+            200, headers={"Content-Type": "text/event-stream"}, stream=stream
+        )
+    )
+    backend = OpenAIHTTPErrorDetailBackend(
+        OpenAIHTTPErrorDetailBackendArgs(target="http://test", model="vlm", stream=True)
+    )
+
+    async def start_backend():
+        backend._async_client = httpx.AsyncClient(transport=transport)
+        backend._in_process = True
+
+    monkeypatch.setattr(backend, "process_startup", start_backend)
+    monkeypatch.setattr(image_workload, "PREFLIGHT_TIMEOUT_SECONDS", 0.25)
+    args = ImageTextDataArgs.model_validate(_data("PNG"))
+
+    with pytest.raises(image_workload.ImagePreflightError, match="TimeoutError"):
+        asyncio.run(image_workload.preflight_images(backend, args, 37))
+
+    assert stream.stalled
+    assert backend._async_client is None
+
+
 @pytest.mark.parametrize(
     "fmt,stream,percent", [("PNG", True, 50), ("JPEG", False, 100)]
 )

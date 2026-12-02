@@ -173,10 +173,13 @@ async def preflight_images(backend, args: ImageTextDataArgs, seed: int) -> None:
     async def resolve() -> None:
         await backend.process_startup()
         try:
+            received_response = False
             async for response, _ in backend.resolve(request, info):
+                # A cancelled stream can yield a partial response before raising.
                 if response is not None:
-                    return
-            raise RuntimeError("The target returned no generation result")
+                    received_response = True
+            if not received_response:
+                raise RuntimeError("The target returned no generation result")
         finally:
             await backend.process_shutdown()
 
