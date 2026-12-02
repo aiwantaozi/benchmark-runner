@@ -287,6 +287,25 @@ server errors still count. Auto-tune uses completed counts automatically and
 uses `--min-requests` as the per-point sample floor; those two flags have different
 meanings. The short saturation probe uses a request-count backstop.
 
+The built-in `dual_json` summary and its `.full.json` companion extend the
+GuideLLM output with optional sampling evidence:
+
+- `benchmarks[i].termination` describes a verified `min_requests` stop.
+  `requested` and `processed` are the scheduler's counts at the stop.
+  `cancelled_at_boundary` is the number of measured cancellations attributed
+  to that stop and excluded from the success-rate denominator. Raw request
+  totals still include them. A scheduler cancellation before request processing
+  begins never enters the measured totals.
+- Incomplete request records can carry `sampling_boundary_cancelled: true`.
+  This identifies cleanup for diagnostics. Diagnostic samples are bounded and
+  can include requests outside the measurement window, so their count need not
+  equal `cancelled_at_boundary`. Use the point-level value for the success rate.
+
+Older files can omit both fields. Readers that reject properties beyond the
+GuideLLM schema should allow these optional extensions when reading
+`dual_json` output. The ramp and stage sidecar formats used by `chart` are
+independent of these report fields.
+
 Adaptive profiles
 ------------------
 

@@ -49,6 +49,7 @@ def _cancelled_by_stop(stat: Any, stop: float) -> bool:
         and info.error == "Request was cancelled"
         and not info.traceback
         and timing.request_end is None
+        # GuideLLM leaves never-started cancellations out of the request metrics.
         and _time(timing.resolve_start)
         and timing.resolve_start <= stop
         and _time(timing.resolve_end)
