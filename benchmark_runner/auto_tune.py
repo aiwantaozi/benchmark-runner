@@ -43,6 +43,7 @@ from typing import Any, Awaitable, Callable, Optional
 from guidellm.benchmark import BenchmarkScenario
 from benchmark_runner.constants import SUCCESS_FLOOR
 from benchmark_runner.execution import benchmark_generative_text
+from benchmark_runner.sampling import sampling_boundary
 from benchmark_runner.curve_analysis import analyze_curve, goodput_fields, passes_slo
 
 from benchmark_runner.scenario_builder import (
@@ -488,14 +489,9 @@ def _normalize(benchmark: Any, knob: float, index: int) -> PointMetrics:
     totals = m.request_totals
     total = getattr(totals, "total", 0) or 0
     successful = getattr(totals, "successful", 0) or 0
-    state = getattr(benchmark, "scheduler_state", None)
-    actions = getattr(state, "end_processing_constraints", {}) or {}
-    completed_stop = actions.get("min_requests")
-    if completed_stop and completed_stop.metadata.get("processed_exceeded") is True:
-        # A completed-count stop cancels the remaining in-flight requests by
-        # design. Those boundary cancellations must not look like server errors
-        # or falsely trip the success floor at high concurrency.
-        total -= getattr(totals, "incomplete", 0) or 0
+    boundary = sampling_boundary(benchmark)
+    if boundary is not None:
+        total -= boundary.measured_count
     success = (successful / total) if total else 0.0
     return PointMetrics(
         knob=knob,

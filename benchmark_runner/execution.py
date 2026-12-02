@@ -13,6 +13,7 @@ from guidellm.benchmark.progress import (
     GenerativeLoggingBenchmarkerProgress,
 )
 from guidellm.schemas.benchmark import GenerativeMetricsArgs
+from benchmark_runner.sampling import SamplingBenchmark
 
 
 async def benchmark_generative_text(args, progress=None, console=None, **constraints):
@@ -53,7 +54,7 @@ async def benchmark_generative_text(args, progress=None, console=None, **constra
     benchmarker = upstream.Benchmarker()
     async for benchmark in benchmarker.run(
         accumulator_class=upstream.GenerativeBenchmarkAccumulator,
-        benchmark_class=upstream.GenerativeBenchmark,
+        benchmark_class=SamplingBenchmark,
         requests=loader,
         backend=backend,
         profile=profile,
