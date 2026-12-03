@@ -163,6 +163,8 @@ RUN --mount=type=cache,target=/root/.cache \
     uv pip install --extra-index-url https://download.pytorch.org/whl/cpu/ \
         ${WHEEL_PACKAGE}
 
+    python hack/apply_guidellm_backport.py
+
     # Review
     uv pip tree \
         --package benchmark-runner
