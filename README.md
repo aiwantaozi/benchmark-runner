@@ -6,10 +6,11 @@ ShareGPT conversion and server progress updates.
 
 ## Install
 
-Python 3.10–3.12 is required.
+Installing from a source checkout requires Python 3.10–3.12 and Git.
 
 ```bash
 pip install -e .
+python hack/apply_guidellm_backport.py
 ```
 
 ## Auto-tune
@@ -163,10 +164,13 @@ Single-point runs also support `json`, `yaml`, `csv` and `html` outputs.
 ## Development
 
 ```bash
-uv sync --group dev
+make deps
 uv run pytest
 uv run pre-commit run --all-files
 ```
+
+Both `make deps` and the Docker build apply the scheduler shutdown backport to
+the pinned GuideLLM installation.
 
 Build a runtime image with `docker build -t benchmark-runner .`.
 Run `benchmark-runner benchmark run --help` for all CLI options.

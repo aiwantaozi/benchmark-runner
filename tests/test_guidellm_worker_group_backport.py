@@ -1,6 +1,7 @@
 import asyncio
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+from runpy import run_path
 import sys
 import threading
 import time
@@ -10,7 +11,10 @@ import pytest
 
 from guidellm.scheduler.constraints import MinNumberConstraint
 from guidellm.scheduler import worker_group
-from hack.apply_guidellm_backport import apply_backport
+
+apply_backport = run_path(
+    str(Path(__file__).resolve().parents[1] / "hack" / "apply_guidellm_backport.py")
+)["apply_backport"]
 
 
 @pytest.fixture
@@ -24,6 +28,15 @@ def patched_worker_group(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, spec.name, module)
     spec.loader.exec_module(module)
     return module
+
+
+def test_reapplying_backport_preserves_the_installed_scheduler(
+    tmp_path, patched_worker_group
+):
+    source = Path(patched_worker_group.__file__)
+    patched = source.read_bytes()
+    apply_backport(tmp_path)
+    assert source.read_bytes() == patched
 
 
 class _Messages:
